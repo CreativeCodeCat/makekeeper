@@ -139,7 +139,8 @@ jobs:
 
   build-fedora:
     runs-on: ubuntu-latest
-    container: fedora:latest
+    # Pinned: libgit2-devel is not in the Fedora 45 repositories yet. Move on once it is
+    container: fedora:44
 
     steps:
     - name: Install build dependencies
