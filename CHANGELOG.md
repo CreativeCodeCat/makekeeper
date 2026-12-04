@@ -2,16 +2,18 @@
 
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
-## [v1.0.0 → Unreleased](https://github.com/CreativeCodeCat/makekeeper/tree/main) - In Development
+## [v1.1.0](https://github.com/CreativeCodeCat/makekeeper/tree/v1.1.0) - (04, December 2026)
 
 ### :sparkles: Enhancements:
 
+* Redesign Library, Updates and sidebar as rows with desktop icons ([cfd9940](https://github.com/CreativeCodeCat/makekeeper/commit/cfd9940))
 * Check for a newer package catalog when the GUI opens ([35185a6](https://github.com/CreativeCodeCat/makekeeper/commit/35185a6))
 * Add per-package build_flags support from the package catalog ([b8cfdb4](https://github.com/CreativeCodeCat/makekeeper/commit/b8cfdb4))
 * Add CMake support alongside Makefile-based package installs ([e326592](https://github.com/CreativeCodeCat/makekeeper/commit/e326592))
 
 ### :bug: Bug Fixes:
 
+* Skip make clean when a package has no clean target ([da6d9bf](https://github.com/CreativeCodeCat/makekeeper/commit/da6d9bf))
 * Re-clone a package's source when update finds it missing ([bc309c6](https://github.com/CreativeCodeCat/makekeeper/commit/bc309c6))
 
 ### :broom: Maintenance & Cleanup:
