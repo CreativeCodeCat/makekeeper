@@ -1,5 +1,6 @@
 #include "theme.h"
 #include <QApplication>
+#include <QHash>
 #include <QWidget>
 #include <QAbstractItemView>
 #include <QStyledItemDelegate>
@@ -95,6 +96,15 @@ QString danger_button_style() {
                "QPushButton:hover { border-color: palette(window-text); }"
                "QPushButton:disabled { background-color: palette(button); color: palette(mid); border-color: palette(mid); }")
         .arg(error_color().name());
+}
+
+QColor tile_color(const QString& name) {
+    int hue = static_cast<int>(qHash(name) % 360);
+    return QColor::fromHsv(hue, 150, 170);
+}
+
+QString pill_style(const QString& border_color) {
+    return QString("QLabel { border: 1px solid %1; border-radius: 10px; padding: 2px 8px; font-size: 11px; font-weight: 600; }").arg(border_color);
 }
 
 QString color_name(QPalette::ColorRole role) {

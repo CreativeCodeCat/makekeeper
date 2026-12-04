@@ -1,14 +1,21 @@
 #include "updates.h"
 #include "../theme.h"
 #include "../../registry.h"
-#include <QAbstractItemView>
+#include "../package_icon.h"
+#include <QAction>
 #include <QCoreApplication>
+#include <QDesktopServices>
 #include <QFontDatabase>
 #include <QFrame>
 #include <QHBoxLayout>
-#include <QHeaderView>
+#include <QMenu>
 #include <QProcessEnvironment>
+#include <QRegularExpression>
+#include <QSizePolicy>
+#include <QStyle>
 #include <QTimer>
+#include <QToolButton>
+#include <QUrl>
 #include <QVBoxLayout>
 
 namespace makekeeper {
@@ -22,15 +29,6 @@ constexpr qint64 CHECK_INTERVAL_SECONDS = 10 * 60;
 
 // Give up on a repository that doesn't answer, for example a stalled connection
 constexpr int CHECK_TIMEOUT_MS = 30 * 1000;
-
-enum Column { NameColumn, InstalledColumn, LatestColumn, StatusColumn, ActionColumn, ColumnCount };
-
-// A smaller version of the primary button, sized to fit in a table row
-QString row_button_style() {
-    return "QPushButton { background-color: palette(highlight); color: palette(highlighted-text); border: 1px solid palette(highlight); border-radius: 4px; padding: 3px 14px; font-size: 12px; font-weight: 500; }"
-           "QPushButton:hover { border-color: palette(highlighted-text); }"
-           "QPushButton:disabled { background-color: palette(button); color: palette(mid); border-color: palette(mid); }";
-}
 
 } // namespace
 
@@ -47,66 +45,71 @@ void UpdatesView::setup_ui() {
     layout->setContentsMargins(10, 10, 10, 10);
     layout->setSpacing(10);
 
-    // Title
+    // Title and search, with a refresh icon that checks for updates
+    QHBoxLayout* title_layout = new QHBoxLayout();
     QLabel* title = new QLabel("Updates", this);
     title->setStyleSheet("font-size: 24px; font-weight: bold; color: palette(window-text);");
-    layout->addWidget(title);
+    title_layout->addWidget(title);
+    title_layout->addStretch();
 
-    // Summary and actions
-    QHBoxLayout* header_layout = new QHBoxLayout();
-    header_layout->setSpacing(10);
+    search_edit_ = new QLineEdit(this);
+    search_edit_->setPlaceholderText("Search apps");
+    search_edit_->setFixedWidth(260);
+    search_edit_->setStyleSheet(
+        "QLineEdit { background-color: palette(base); color: palette(text); border: 1px solid palette(mid); border-radius: 4px; padding: 8px 12px; font-size: 12px; }"
+        "QLineEdit:focus { border: 1px solid palette(highlight); }"
+    );
+    QObject::connect(search_edit_, &QLineEdit::textChanged, this, [this]() { apply_filter(); });
+    title_layout->addWidget(search_edit_);
 
-    summary_label_ = new QLabel(this);
-    summary_label_->setStyleSheet("font-size: 13px;");
-    theme::set_secondary(summary_label_);
-    header_layout->addWidget(summary_label_, 1);
-
-    check_btn_ = new QPushButton("Check for Updates", this);
-    check_btn_->setToolTip("Ask each package's Git repository for its latest commit");
+    check_btn_ = new QPushButton(this);
+    check_btn_->setIcon(style()->standardIcon(QStyle::SP_BrowserReload));
+    check_btn_->setToolTip("Check for updates: ask each package's Git repository for its latest commit");
+    check_btn_->setFixedSize(36, 36);
     check_btn_->setStyleSheet(theme::secondary_button_style());
     QObject::connect(check_btn_, &QPushButton::clicked, this, [this]() { check_for_updates(); });
-    header_layout->addWidget(check_btn_);
+    title_layout->addWidget(check_btn_);
+    layout->addLayout(title_layout);
 
-    update_all_btn_ = new QPushButton("Update All", this);
+    // Banner: the update summary, with Update All when something is ready
+    banner_frame_ = new QFrame(this);
+    banner_frame_->setObjectName("updateBanner");
+    banner_frame_->setStyleSheet("QFrame#updateBanner { border: 1px solid palette(mid); border-radius: 6px; background-color: palette(base); }");
+    QHBoxLayout* banner_layout = new QHBoxLayout(banner_frame_);
+    banner_layout->setContentsMargins(14, 8, 10, 8);
+    banner_layout->setSpacing(10);
+
+    summary_label_ = new QLabel(banner_frame_);
+    summary_label_->setStyleSheet("font-size: 13px;");
+    banner_layout->addWidget(summary_label_, 1);
+
+    update_all_btn_ = new QPushButton("Update all", banner_frame_);
     update_all_btn_->setToolTip("Pull, rebuild and reinstall every package installed from Git");
     update_all_btn_->setStyleSheet(theme::primary_button_style());
     QObject::connect(update_all_btn_, &QPushButton::clicked, this, [this]() { run_update("*"); });
-    header_layout->addWidget(update_all_btn_);
+    banner_layout->addWidget(update_all_btn_);
+    layout->addWidget(banner_frame_);
 
-    layout->addLayout(header_layout);
-
-    // Package table, or a message when nothing is installed from Git
+    // Package list, or a message when nothing is installed from Git
     content_stack_ = new QStackedWidget(this);
 
-    table_ = new QTableWidget(content_stack_);
-    table_->setColumnCount(ColumnCount);
-    table_->setHorizontalHeaderLabels({"Package", "Installed", "Latest", "Status", ""});
-    table_->horizontalHeader()->setSectionResizeMode(NameColumn, QHeaderView::Stretch);
-    for (int column : {InstalledColumn, LatestColumn, StatusColumn, ActionColumn}) {
-        table_->horizontalHeader()->setSectionResizeMode(column, QHeaderView::Fixed);
-    }
-    table_->setColumnWidth(InstalledColumn, 110);
-    table_->setColumnWidth(LatestColumn, 110);
-    table_->setColumnWidth(StatusColumn, 170);
-    table_->setColumnWidth(ActionColumn, 110);
-    table_->verticalHeader()->setVisible(false);
-    table_->verticalHeader()->setDefaultSectionSize(38);
-    table_->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    table_->setShowGrid(true);
-    table_->setStyleSheet(
-        "QTableWidget { background-color: palette(base); color: palette(text); border: 1px solid palette(mid); border-radius: 4px; }"
-        "QTableWidget::item { padding: 4px; border: none; }"
-        "QTableWidget::item:selected { background-color: palette(highlight); color: palette(highlighted-text); }"
-        "QHeaderView::section { background-color: palette(window); color: palette(window-text); padding: 6px 8px; border: none; border-bottom: 1px solid palette(mid); font-weight: bold; font-size: 11px; }"
-    );
-    table_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    table_->setSelectionMode(QAbstractItemView::SingleSelection);
-    table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    theme::remove_focus_frame(table_);
-    content_stack_->addWidget(table_);
+    scroll_ = new QScrollArea(content_stack_);
+    scroll_->setWidgetResizable(true);
+    scroll_->setFrameShape(QFrame::NoFrame);
+    scroll_->setStyleSheet("QScrollArea { background-color: palette(base); border: 1px solid palette(mid); border-radius: 4px; }");
+
+    list_container_ = new QWidget(scroll_);
+    list_container_->setObjectName("updatesList");
+    list_container_->setAttribute(Qt::WA_StyledBackground, true);
+    list_container_->setStyleSheet("QWidget#updatesList { background-color: palette(base); }");
+    list_layout_ = new QVBoxLayout(list_container_);
+    list_layout_->setContentsMargins(0, 0, 0, 0);
+    list_layout_->setSpacing(0);
+    scroll_->setWidget(list_container_);
+    content_stack_->addWidget(scroll_);
 
     QLabel* empty_label = new QLabel(
-        "No packages installed from Git yet.\nInstall one from the Packages page, and its updates will show up here.",
+        "No packages installed from Git yet.\nInstall one from the Library page, and its updates will show up here.",
         content_stack_);
     empty_label->setAlignment(Qt::AlignCenter);
     empty_label->setStyleSheet("font-size: 13px;");
@@ -164,6 +167,7 @@ void UpdatesView::load_packages() {
         package.name = QString::fromStdString(record.name);
         package.url = QString::fromStdString(record.url);
         package.installed_commit = QString::fromStdString(record.commit_hash);
+        package.icon = desktop_entry_icon(record.files);
         package.latest_commit = latest_by_url_.value(package.url);
         package.error = error_by_url_.value(package.url);
         package.status = status_for(package);
@@ -289,84 +293,158 @@ UpdatesView::Status UpdatesView::status_for(const Package& package) const {
 
 void UpdatesView::render() {
     content_stack_->setCurrentIndex(packages_.empty() ? 1 : 0);
-
-    QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-    QColor secondary = palette().color(QPalette::PlaceholderText);
     bool running = update_process_ != nullptr;
 
-    table_->clearContents();
-    table_->setRowCount(static_cast<int>(packages_.size()));
-
-    for (int row = 0; row < static_cast<int>(packages_.size()); row++) {
-        const Package& package = packages_[row];
-
-        QTableWidgetItem* name_item = new QTableWidgetItem(package.name);
-        name_item->setToolTip(package.url);
-        table_->setItem(row, NameColumn, name_item);
-
-        QTableWidgetItem* installed_item = new QTableWidgetItem(package.installed_commit.isEmpty() ? "unknown" : package.installed_commit.left(7));
-        installed_item->setFont(mono);
-        installed_item->setToolTip(package.installed_commit);
-        table_->setItem(row, InstalledColumn, installed_item);
-
-        QTableWidgetItem* latest_item = new QTableWidgetItem(package.latest_commit.isEmpty() ? "—" : package.latest_commit.left(7));
-        latest_item->setFont(mono);
-        latest_item->setToolTip(package.latest_commit);
-        table_->setItem(row, LatestColumn, latest_item);
-
-        // Status in the theme's success, warning or error colour
-        bool updating = running && (updating_name_ == "*" || updating_name_ == package.name);
-        QString status_text;
-        QColor status_color = secondary;
-        if (updating) {
-            status_text = "Updating…";
-        } else {
-            switch (package.status) {
-                case Status::NotChecked:
-                    status_text = "Not checked yet";
-                    break;
-                case Status::Checking:
-                    status_text = "Checking…";
-                    break;
-                case Status::UpToDate:
-                    status_text = "Up to date";
-                    status_color = theme::success_color();
-                    break;
-                case Status::UpdateAvailable:
-                    status_text = "Update available";
-                    status_color = theme::warning_color();
-                    break;
-                case Status::Unknown:
-                    status_text = "Installed commit unknown";
-                    break;
-                case Status::Failed:
-                    status_text = "Couldn't check";
-                    status_color = theme::error_color();
-                    break;
-            }
+    // Remove the old rows. deleteLater, because a row's Update button may be the one that called us
+    while (QLayoutItem* item = list_layout_->takeAt(0)) {
+        if (QWidget* widget = item->widget()) {
+            widget->hide();
+            widget->deleteLater();
         }
-        QTableWidgetItem* status_item = new QTableWidgetItem(status_text);
-        status_item->setForeground(status_color);
-        status_item->setToolTip(package.error);
-        table_->setItem(row, StatusColumn, status_item);
+        delete item;
+    }
+    for (const Package& package : packages_) {
+        list_layout_->addWidget(create_row(package, running));
+    }
+    list_layout_->addStretch();
 
-        // Update button for packages that have, or may have, something new
-        table_->removeCellWidget(row, ActionColumn);
-        if (package.status == Status::UpdateAvailable || package.status == Status::Unknown) {
-            QWidget* cell = new QWidget(table_);
-            QHBoxLayout* cell_layout = new QHBoxLayout(cell);
-            cell_layout->setContentsMargins(8, 4, 8, 4);
-            QPushButton* button = new QPushButton("Update", cell);
-            button->setStyleSheet(row_button_style());
-            button->setEnabled(!running);
-            QString name = package.name;
-            QObject::connect(button, &QPushButton::clicked, this, [this, name]() { run_update(name); });
-            cell_layout->addWidget(button);
-            table_->setCellWidget(row, ActionColumn, cell);
+    apply_filter();
+    update_summary();
+}
+
+QWidget* UpdatesView::create_row(const Package& package, bool running) {
+    bool updatable = package.status == Status::UpdateAvailable || package.status == Status::Unknown;
+    bool updating = running && (updating_name_ == "*" || updating_name_ == package.name);
+
+    QFrame* row = new QFrame(list_container_);
+    row->setObjectName("libraryRow");
+    row->setStyleSheet("QFrame#libraryRow { border-bottom: 1px solid palette(mid); }");
+    // Filtering reads these, so the row needs no lookup table
+    row->setProperty("pkg", package.name);
+    row->setProperty("desc", package.url);
+
+    QHBoxLayout* layout = new QHBoxLayout(row);
+    layout->setContentsMargins(12, 10, 12, 10);
+    layout->setSpacing(12);
+
+    // The app's desktop icon when it installs one, otherwise a letter tile
+    QLabel* tile = create_package_tile(package.name, package.icon, row);
+    layout->addWidget(tile);
+
+    // Name, and the repository without its scheme or .git suffix
+    QString repo = package.url;
+    repo.remove(QRegularExpression("^[a-z]+://")).remove(QRegularExpression("\\.git$"));
+
+    QVBoxLayout* text_layout = new QVBoxLayout();
+    text_layout->setSpacing(2);
+    QLabel* name_label = new QLabel(package.name, row);
+    name_label->setStyleSheet("color: palette(text); font-size: 13px; font-weight: bold;");
+    QLabel* repo_label = new QLabel(repo, row);
+    repo_label->setStyleSheet("font-size: 12px;");
+    repo_label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    repo_label->setToolTip(package.url);
+    theme::set_secondary(repo_label);
+    text_layout->addWidget(name_label);
+    text_layout->addWidget(repo_label);
+    layout->addLayout(text_layout, 1);
+
+    // Installed commit
+    QLabel* commit_label = new QLabel(package.installed_commit.isEmpty() ? "unknown" : package.installed_commit.left(7), row);
+    commit_label->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    commit_label->setFixedWidth(110);
+    commit_label->setToolTip(package.installed_commit);
+    layout->addWidget(commit_label);
+
+    // Status pill, in the theme's success, warning or error colour
+    QString status_text;
+    QColor status_color;
+    bool muted = false;
+    if (updating) {
+        status_text = "Updating…";
+        muted = true;
+    } else {
+        switch (package.status) {
+            case Status::NotChecked:
+                status_text = "Not checked yet";
+                muted = true;
+                break;
+            case Status::Checking:
+                status_text = "Checking…";
+                muted = true;
+                break;
+            case Status::UpToDate:
+                status_text = "Up to date";
+                status_color = theme::success_color();
+                break;
+            case Status::UpdateAvailable:
+                status_text = "\u2191 " + package.latest_commit.left(7);
+                status_color = theme::warning_color();
+                break;
+            case Status::Unknown:
+                status_text = "Commit unknown";
+                muted = true;
+                break;
+            case Status::Failed:
+                status_text = "Couldn't check";
+                status_color = theme::error_color();
+                break;
         }
     }
+    QLabel* status_label = new QLabel(status_text, row);
+    status_label->setFixedWidth(150);
+    status_label->setAlignment(Qt::AlignCenter);
+    status_label->setToolTip(package.error);
+    if (muted) {
+        status_label->setStyleSheet(theme::pill_style(theme::color_name(QPalette::Mid)));
+        theme::set_secondary(status_label);
+    } else {
+        status_label->setStyleSheet(theme::pill_style(status_color.name()));
+    }
+    layout->addWidget(status_label);
 
-    update_summary();
+    // Update, enabled only for packages that have, or may have, something new
+    QPushButton* button = new QPushButton("Update", row);
+    button->setFixedWidth(100);
+    button->setStyleSheet(updatable ? theme::primary_button_style() : theme::secondary_button_style());
+    button->setEnabled(updatable && !running);
+    QString name = package.name;
+    QObject::connect(button, &QPushButton::clicked, this, [this, name]() { run_update(name); });
+    layout->addWidget(button);
+
+    // More actions
+    QToolButton* more = new QToolButton(row);
+    more->setText(QStringLiteral("⋯"));
+    more->setToolTip("More");
+    more->setPopupMode(QToolButton::InstantPopup);
+    more->setStyleSheet(
+        "QToolButton { border: none; font-size: 16px; padding: 2px 8px; }"
+        "QToolButton::menu-indicator { image: none; width: 0px; }"
+        "QToolButton:hover { background-color: palette(button); border-radius: 4px; }"
+    );
+    QMenu* menu = new QMenu(more);
+    QAction* repo_action = menu->addAction("Open Repository");
+    QString url = package.url;
+    repo_action->setEnabled(!url.isEmpty());
+    QObject::connect(repo_action, &QAction::triggered, this, [url]() {
+        QDesktopServices::openUrl(QUrl(url));
+    });
+    more->setMenu(menu);
+    layout->addWidget(more);
+
+    return row;
+}
+
+void UpdatesView::apply_filter() {
+    const QString query = search_edit_->text();
+    for (int i = 0; i < list_layout_->count(); ++i) {
+        QWidget* row = list_layout_->itemAt(i)->widget();
+        if (!row) {
+            continue;  // the stretch at the end
+        }
+        bool matches = row->property("pkg").toString().contains(query, Qt::CaseInsensitive)
+            || row->property("desc").toString().contains(query, Qt::CaseInsensitive);
+        row->setVisible(matches);
+    }
 }
 
 void UpdatesView::update_summary() {
@@ -405,6 +483,7 @@ void UpdatesView::update_summary() {
         summary += " · Checked at " + last_checked_.toString("HH:mm");
     }
     summary_label_->setText(summary);
+    emit statsChanged(updates, last_checked_.isValid() ? last_checked_.toString("HH:mm") : QString("Not checked yet"));
 
     check_btn_->setEnabled(!running && pending_checks_ == 0 && !packages_.empty());
     update_all_btn_->setEnabled(!running && updates > 0);

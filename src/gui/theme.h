@@ -40,6 +40,12 @@ QString primary_button_style();
 QString secondary_button_style();
 QString danger_button_style();
 
+// The letter-tile colour for a package, fixed by its name so it stays the same between visits
+QColor tile_color(const QString& name);
+
+// Stylesheet for a status pill with a coloured border, such as Installed or Update available
+QString pill_style(const QString& border_color);
+
 // A palette colour as #rrggbb, for HTML in rich-text widgets
 QString color_name(QPalette::ColorRole role);
 
