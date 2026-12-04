@@ -3,8 +3,10 @@
 #include "../registry.h"
 #include "../utils.h"
 #include "../config.h"
+#include <fstream>
 #include <iostream>
 #include <filesystem>
+#include <regex>
 
 namespace fs = std::filesystem;
 
@@ -12,6 +14,19 @@ namespace makekeeper {
 namespace commands {
 
 enum class UpdateResult { Updated, UpToDate, Failed };
+
+// Whether the project's Makefile defines the target, such as "clean". Many Makefiles have no clean
+// rule, and running make on a missing target fails the whole update
+static bool makefile_has_target(const std::string& dir, const std::string& target) {
+    std::ifstream makefile(dir + "/Makefile");
+    const std::regex rule("^" + target + "\\s*:");
+    for (std::string line; std::getline(makefile, line);) {
+        if (std::regex_search(line, rule)) {
+            return true;
+        }
+    }
+    return false;
+}
 
 // Older versions kept clones in /var/lib/makekeeper/cache, owned by root. Clone the package
 // again into the user's sources directory, delete the old copy and point the record at the new one.
@@ -99,7 +114,9 @@ static UpdateResult update_package(registry::Record record, registry::Registry& 
             return UpdateResult::Failed;
         }
     } else {
-        if (utils::exec_as_user("make", {"-C", record.source_dir, "clean"}) != 0) {
+        // Start from a clean tree when the project has a clean target; otherwise build incrementally
+        if (makefile_has_target(record.source_dir, "clean")
+                && utils::exec_as_user("make", {"-C", record.source_dir, "clean"}) != 0) {
             std::cerr << indent << "Error: Clean failed." << std::endl;
             return UpdateResult::Failed;
         }
