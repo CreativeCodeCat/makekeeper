@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(makekeeper VERSION 1.0.0 LANGUAGES CXX)
+project(makekeeper VERSION 1.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -57,6 +57,7 @@ set(SOURCES
     src/gui/gui.cpp
     src/gui/window.cpp
     src/gui/theme.cpp
+    src/gui/package_icon.cpp
     src/gui/views/base.cpp
     src/gui/views/overview.cpp
     src/gui/views/packages.cpp
