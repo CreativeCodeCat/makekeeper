@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
+## [v1.1.0 → Unreleased](https://github.com/CreativeCodeCat/makekeeper/tree/main) - In Development
+
+### :bug: Bug Fixes:
+
+* Update permissions and clean up entries in makekeeper.desktop ([6fa81f1](https://github.com/CreativeCodeCat/makekeeper/commit/6fa81f1))
+
 ## [v1.1.0](https://github.com/CreativeCodeCat/makekeeper/tree/v1.1.0) - (04, December 2026)
 
 ### :sparkles: Enhancements:
