@@ -1,9 +1,18 @@
 [Desktop Entry]
-Name=MakeKeeper
+Categories=System;PackageManager;
+Comment[en_GB]=A safer installer and manager for Makefile-based Linux applications
 Comment=A safer installer and manager for Makefile-based Linux applications
 Exec=makekeeper gui
+GenericName[en_GB]=
+GenericName=
 Icon=makekeeper
-Type=Application
-Categories=System;PackageManager;
-Terminal=false
+MimeType=
+Name[en_GB]=MakeKeeper
+Name=MakeKeeper
+Path=
 StartupNotify=true
+Terminal=false
+TerminalOptions=
+Type=Application
+X-KDE-SubstituteUID=false
+X-KDE-Username=
